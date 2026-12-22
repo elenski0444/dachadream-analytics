@@ -1,0 +1,145 @@
+name: Telegram morning brief
+
+on:
+  schedule:
+    - cron: '10 3 * * *' # 06:10 Minsk (UTC+3)
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: 'test = send a brief; pair = verify private chat and return its ID'
+        type: choice
+        options:
+          - test
+          - pair
+        default: test
+
+permissions: {}
+concurrency:
+  group: telegram-morning-brief
+  cancel-in-progress: false
+
+jobs:
+  brief:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+      TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+      TELEGRAM_PAIR_CODE: ${{ secrets.TELEGRAM_PAIR_CODE }}
+      MODE: ${{ inputs.mode || 'daily' }}
+    steps:
+      - name: Send short report from public project metrics
+        shell: bash
+        run: |
+          python - <<'PY'
+          import json, os, sys, urllib.request, urllib.parse
+          from datetime import datetime
+          from zoneinfo import ZoneInfo
+          
+          ROOT='https://elenski0444.github.io/'
+          DASH=ROOT+'dachadream-analytics/'
+          TOKEN=os.environ.get('TELEGRAM_BOT_TOKEN','').strip()
+          CHAT=os.environ.get('TELEGRAM_CHAT_ID','').strip()
+          MODE=os.environ.get('MODE','daily')
+          now=datetime.now(ZoneInfo('Europe/Minsk'))
+          today=now.date().isoformat()
+          
+          def fail(message):
+              print(message)
+              sys.exit(1)
+          
+          def api(method, payload):
+              try:
+                  body=json.dumps(payload).encode('utf-8')
+                  req=urllib.request.Request('https://api.telegram.org/bot'+TOKEN+'/'+method,data=body,headers={'Content-Type':'application/json'},method='POST')
+                  with urllib.request.urlopen(req,timeout=25) as fp:
+                      data=json.load(fp)
+                  if not data.get('ok'):
+                      fail('Telegram rejected the request.')
+                  return data['result']
+              except Exception:
+                  fail('Telegram API request failed. Check bot credentials and private chat access.')
+          
+          def send(chat, message):
+              if not isinstance(chat,int) or chat<=0: fail('Only a confirmed private Telegram chat is allowed.')
+              verified=api('getChat',{'chat_id':chat})
+              if verified.get('type')!='private' or verified.get('id')!=chat:
+                  fail('Destination is not a verified private chat.')
+              api('sendMessage',{'chat_id':chat,'text':message,'link_preview_options':{'is_disabled':True}})
+              print('Telegram accepted the message.')
+          
+          if not TOKEN:
+              print('No bot token configured. No message sent.')
+              sys.exit(0)
+          
+          if MODE=='pair':
+              code=os.environ.get('TELEGRAM_PAIR_CODE','').strip()
+              if len(code)<12:
+                  fail('Set a one-time private pairing secret of at least 12 characters.')
+              updates=api('getUpdates',{'limit':100,'timeout':0,'allowed_updates':['message']})
+              found=set()
+              for item in updates:
+                  msg=item.get('message',{})
+                  chat=msg.get('chat',{})
+                  if chat.get('type')=='private' and msg.get('text')=='/start '+code and now.timestamp()-msg.get('date',0)<86400:
+                      if msg.get('from',{}).get('id')==chat.get('id') and isinstance(chat.get('id'),int):
+                          found.add(chat['id'])
+              if len(found)!=1:
+                  fail('No unique corresponding private pairing message. Send the exact /start command to the bot and rerun pair.')
+              matched=found.pop()
+              send(matched,'✅ Связь подтверждена. Твой ID для TELEGRAM_CHAT_ID: '+str(matched)+'\nСкопируй ID в GitHub Secret и удали TELEGRAM_PAIR_CODE.')
+              sys.exit(0)
+          
+          if not CHAT.isascii() or not CHAT.isdigit() or int(CHAT)<=0:
+              print('No confirmed private chat configured; no message sent.')
+              sys.exit(0)
+          
+          def read(project):
+              try:
+                  req=urllib.request.Request(ROOT+project+'-analytics/data.json?date='+today,headers={'Accept':'application/json','Cache-Control':'no-cache'})
+                  with urllib.request.urlopen(req,timeout=25) as fp:
+                      data=json.load(fp)
+                  return sorted(data.get('snapshots',[]),key=lambda x:x.get('checked',''))[-2:]
+              except Exception:
+                  return []
+          
+          def fmt(x):
+              return '—' if not isinstance(x,(int,float)) else f'{int(x):,}'.replace(',',' ')
+          
+          def delta(v,p):
+              if isinstance(v,(int,float)) and isinstance(p,(int,float)):
+                  d=int(v-p)
+                  return ' ('+('+' if d>0 else '')+fmt(d)+')' if d else ' (=)'
+              return ''
+          
+          def metric(a,b,key,field,label):
+              v=(a.get(key) or {}).get(field); p=(b.get(key) or {}).get(field)
+              return label+' '+fmt(v)+delta(v,p)
+          
+          def seo(rows,title):
+              rows=sorted((r for r in rows if isinstance(r.get('keys'),list) and r['keys']),key=lambda r:r['keys'][0])[-7:]
+              if not rows:return title+': нет данных'
+              c=sum(r.get('clicks',0) or 0 for r in rows); i=sum(r.get('impressions',0) or 0 for r in rows)
+              return title+': '+fmt(c)+' кл. / '+fmt(i)+' пок. · '+str(rows[-1]['keys'][0])[5:].replace('-','.')+' (7 дн.)'
+          
+          chunks=['📊 Утренняя сводка · '+now.strftime('%d.%m.%Y')]
+          for slug,title in [('dachadream','🏡 ДачаДрим'),('brickme','🧱 BrickMe')]:
+              rows=read(slug)
+              if not rows:
+                  chunks.append(title+'\nДанные не получены.');continue
+              a=rows[-1]; b=rows[-2] if len(rows)>1 else {}
+              checked=str(a.get('checked',''))[:10]
+              block=[title+(' · замер '+checked if checked!=today else ''),
+                     'Подписчики: '+metric(a,b,'instagram','followers','IG')+' · '+metric(a,b,'threads','followers','Threads'),
+                     metric(a,b,'tiktok','followers','TikTok')+' · '+metric(a,b,'youtube','subscribers','YouTube'),
+                     seo(a.get('gsc') or [],'Google'),
+                     seo((a.get('yandex') or {}).get('rows') or [],'Яндекс')]
+              if slug=='dachadream':
+                  h=a.get('hapai') or {}
+                  if isinstance(h.get('views'),int):
+                      block.append('Hapai: '+fmt(h['views'])+' пок. / '+fmt(h.get('clicks'))+' кл. накоп.')
+              if checked!=today:block.append('⚠️ Сегодняшнее обновление пока не подтверждено.')
+              chunks.append('\n'.join(block))
+          chunks.append('Полный дашборд: '+DASH)
+          send(int(CHAT),'\n\n'.join(chunks))
+          PY
