@@ -36,7 +36,7 @@ function renderSocialOnly(a,b){
  app.innerHTML=(pending?'<p class="empty" style="margin-bottom:20px">Вкладка готова. После подтверждения профилей здесь появятся реальные показатели; пропуски не считаются нулями.</p>':'')+
  '<section><div class="sectionhead"><h2>Социальные сети</h2><span class="muted">Ежедневные замеры аудитории</span></div><div class="cards social-only">'+
  social(a,b,'instagram','followers','Instagram',igUrl,fmt(ig.views30d??ig.viewsSample??(igReels.length?sum(igReels.map(x=>({v:x[1]})),'v'):null))+' просмотров',ig.views30d!=null?'Последние 30 дней':igReels.length?'Выборка '+igReels.length+' Reels за всё время':'Период не подтверждён')+
- social(a,b,'tiktok','followers','TikTok',tkUrl,fmt(tk.views,!!tk.approx)+' просмотров',tk.views==null?'Показатель пока недоступен':'За всё время · '+n(tk.videos)+' видео')+
+ social(a,b,'tiktok','followers','TikTok',tkUrl,fmt(tk.views,!!tk.approx)+' просмотров',(tk.views==null?'Показатель пока недоступен':esc(tk.viewScope||('За всё время · '+n(tk.videos)+' видео')))+(Number.isFinite(tk.likesLifetime)?' · '+n(tk.likesLifetime)+' лайков':''))+
  social(a,b,'threads','followers','Threads',thUrl,fmt(th.views30d??th.recentViews30dApprox,th.views30d==null)+' просмотров',th.views30d!=null||th.recentViews30dApprox!=null?'Последние 30 дней':'Период не подтверждён')+
  '</div></section><section class="section"><div class="sectionhead"><h2>Лучшие публикации</h2><small>Показатели каждой платформы отдельно</small></div><div class="vidgrid">'+
  vgroup('Instagram Reels',igUrl?igUrl.replace(/\/$/,'')+'/reels/':'',igTop,igTop.length?'Из проверенных роликов':'Рейтинг пока недоступен')+
