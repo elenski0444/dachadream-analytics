@@ -148,13 +148,35 @@ async function pollRun(key){const run=pendingRuns[key];if(!run)return;try{
  run.timer=setTimeout(()=>pollRun(key),20000)
 }
 function watchRun(key,baseline,created){if(pendingRuns[key])return;pendingRuns[key]={baseline,created,timer:null};loadingState(key);pollRun(key)}
-async function launchCollection(key){if(!projects[key]||pendingRuns[key])return;if(!ownerKey){authProject=key;document.querySelector('#refreshProject').textContent='Проект: '+projects[key].label;refreshAuthError.textContent='';refreshKey.value='';refreshDialog.showModal();return}
+async function legacyLaunchCollection(key){if(!projects[key]||pendingRuns[key])return;if(!ownerKey){authProject=key;document.querySelector('#refreshProject').textContent='Проект: '+projects[key].label;refreshAuthError.textContent='';refreshKey.value='';refreshDialog.showModal();return}
  const id=crypto.randomUUID(),baseline=projectCache[key]?.at(-1)?.checked,created=Date.now();if(project===key){busy(true,true);status('Отправляю запрос на сбор…')}
  try{const c=await githubRequest(controlUrl,ownerKey,{body:requestBody(key,id)});if(c.user?.id!==ownerId||!c.id)throw Error('Запрос не подтверждён владельцем');watchRun(key,baseline,created)}
  catch(e){ownerKey=null;if(project===key){busy(false);status('Не удалось подтвердить отправку. Проверьте запрос в GitHub перед повтором.','error')}}
 }
+const refreshService='https://dashboard-refresh.elenski-dashboard.workers.dev';
+const handshakeRuns={};
+function launchCollection(key){
+ if(!projects[key]||pendingRuns[key]||handshakeRuns[key])return;
+ const id=crypto.randomUUID(),baseline=projectCache[key]?.at(-1)?.checked,created=Date.now();
+ const url=refreshService+'/#run='+encodeURIComponent(key)+'&id='+encodeURIComponent(id);
+ const popup=window.open(url,'dashboard-refresh-'+id,'popup,width=475,height=450');
+ if(!popup){if(project===key)status('Разрешите всплывающее окно для защищённого запуска.','error');return}
+ if(project===key){busy(true,true);status('Проверяю доступ владельца…','pending')}
+ let timer;
+ const cleanup=()=>{clearTimeout(timer);window.removeEventListener('message',onMessage);delete handshakeRuns[key]};
+ const onMessage=e=>{
+  if(e.origin!==refreshService||e.source!==popup||e.data?.id!==id||e.data?.project!==key)return;
+  if(e.data.type==='dashboard-refresh-ready'){popup.postMessage({type:'dashboard-refresh-start',id,project:key},refreshService);return}
+  if(e.data.type!=='dashboard-refresh-result')return;
+  cleanup();
+  if(e.data.ok){watchRun(key,baseline,created)}
+  else if(project===key){busy(false);status(String(e.data.error||'Запуск не подтверждён.').slice(0,180),'error')}
+ };
+ handshakeRuns[key]=true;window.addEventListener('message',onMessage);
+ timer=setTimeout(()=>{cleanup();if(project===key){busy(false);status('Подключение не подтверждено. Проверьте окно запуска.','error')}},35000);
+}
 refreshConnect.onclick=async()=>{if(authBusy)return;const key=refreshKey.value.trim(),p=authProject;refreshKey.value='';refreshAuthError.textContent='';if(!key.startsWith('github_pat_')){refreshAuthError.textContent='Нужен ограниченный fine-grained ключ GitHub.';return}
- authBusy=true;refreshConnect.disabled=true;try{const u=await githubRequest('https://api.github.com/user',key);if(u.id!==ownerId||u.login!=='elenski0444')throw Error('Доступ разрешён только владельцу дашборда');ownerKey=key;refreshDialog.close();await launchCollection(p)}catch(e){refreshAuthError.textContent='Не удалось подтвердить владельца или доступ. Проверьте ключ и разрешения.'}finally{authBusy=false;refreshConnect.disabled=false}}
+ authBusy=true;refreshConnect.disabled=true;try{const u=await githubRequest('https://api.github.com/user',key);if(u.id!==ownerId||u.login!=='elenski0444')throw Error('Доступ разрешён только владельцу дашборда');ownerKey=key;refreshDialog.close();await legacyLaunchCollection(p)}catch(e){refreshAuthError.textContent='Не удалось подтвердить владельца или доступ. Проверьте ключ и разрешения.'}finally{authBusy=false;refreshConnect.disabled=false}}
 refreshDialog.addEventListener('close',()=>{refreshKey.value=''});document.querySelector('#refreshClose').onclick=()=>refreshDialog.close();
 document.querySelector('#refreshManual').onclick=e=>{e.preventDefault();const p=authProject,id=crypto.randomUUID(),body=requestBody(p,id),baseline=projectCache[p]?.at(-1)?.checked,created=Date.now();window.open('https://github.com/elenski0444/dachadream-analytics/pull/1#issue-comment-box','_blank','noopener,noreferrer');navigator.clipboard.writeText(body).catch(()=>window.prompt('Скопируйте команду для комментария:',body));refreshDialog.close();watchRun(p,baseline,created);if(project===p)status('Вставьте скопированную команду и отправьте комментарий в GitHub','pending')};
 refresh.onclick=()=>launchCollection(project);selectProject(location.hash.slice(1)||'dachadream');
